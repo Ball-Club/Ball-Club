@@ -166,41 +166,34 @@ function hostStart(){if(!net.started){net.started=true;$('lob').style.display='n
 function recvStart(d){if(net.started)return;net.started=true;au();mode='net';paused=false;setup();applySnap(d);net.n=net.last=d.n;$('lob').style.display='none';parts=[];texts=[];$('menu').style.display='none';beginTurn()}
 function recvSync(d){if(mode!=='net'||d.n<=net.last)return;net.last=net.n=d.n;applySnap(d);potted=[];cueDown=false;firstHit=null;if(d.o){endGame();return}beginTurn()}
 function recvAim(d){if(mode!=='net'||mine()||(st!=='place'&&st!=='aim'))return;aim=d.a;pull=d.p;cue.x=d.x;cue.y=d.y;if(d.s==='aim'&&st==='place'){st='aim';updHUD()}}
-function loadPeer(){return new Promise((ok,no)=>{if(window.Peer)return ok();const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';s.onload=ok;s.onerror=()=>no('Could not load the connection library. Check your internet.');document.head.appendChild(s)})}
-const ICE={iceServers:[
- {urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302','stun:global.stun.twilio.com:3478']},
- {urls:['turn:eu-0.turn.peerjs.com:3478','turn:us-0.turn.peerjs.com:3478'],username:'peerjs',credential:'peerjsp'},
- {urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turns:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}
-]};
-function mkPeerRoom1(code,host){
- return new Promise((ok,no)=>{const hs={};let conn=null,done=false,tries=0,cur=0,tm;
-  const id='ballclubsnooker'+code;
-  const peer=host?new Peer(id,{config:ICE}):new Peer('bcj'+Math.random().toString(36).slice(2,10)+Date.now().toString(36),{config:ICE});
-  const fail=m=>{if(!done){done=true;clearTimeout(tm);try{peer.destroy()}catch(e){}no(m)}};
-  tm=setTimeout(()=>fail('Could not connect. Check both phones have internet and try again.'),30000);
-  const room={emit:(k,d)=>{try{if(conn&&conn.open)conn.send({k,d})}catch(e){}return Promise.resolve()},on:(k,f)=>{hs[k]=f;return()=>{}},leave:()=>{try{peer.destroy()}catch(e){}return Promise.resolve()}};
-  const attach=c=>{if(conn&&conn!==c)try{conn.close()}catch(e){}conn=c;c.on('data',m=>{const f=m&&hs[m.k];if(f)f({isMe:false,data:m.d})});c.on('close',()=>{if(conn===c){conn=null;if(net.room===room)nst('Your friend disconnected.')}})};
-  const fin=()=>{if(!done){done=true;clearTimeout(tm);ok(room)}};
-  const retry=()=>{if(done)return;cur++;if(++tries>5)return fail('Could not reach your friend. Make sure they are on the "Waiting" screen, then try again.');setTimeout(dial,1500)};
-  const dial=()=>{if(done)return;const my=++cur;const c=peer.connect(id,{reliable:true});
-   const bad=()=>{if(my===cur){try{c.close()}catch(e){}retry()}};
-   const t=setTimeout(bad,7000);
-   c.on('open',()=>{clearTimeout(t);if(done)return;attach(c);c.send({k:'join',d:{}});fin()});
-   c.on('error',()=>{clearTimeout(t);bad()})};
-  const wake=()=>{try{if(peer.disconnected&&!peer.destroyed)peer.reconnect()}catch(e){}};
-  peer.on('disconnected',()=>setTimeout(wake,500));
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()});
-  peer.on('error',e=>{const t=e&&e.type;
-   if(!host&&t==='peer-unavailable'&&!done)return retry();
-   if(done)return;
-   fail(t==='unavailable-id'?'That code is busy. Try again.':t==='peer-unavailable'?'No room with that code. Check it and try again.':'Connection problem ('+(t||'unknown')+'). Try again.')});
-  if(host){peer.on('open',fin);peer.on('connection',c=>{c.on('open',()=>attach(c))})}
-  else peer.on('open',dial)})}
-async function mkPeerRoom(code,host){await loadPeer();let last;
- for(let i=0;i<3;i++){
-  try{return await mkPeerRoom1(code,host)}
-  catch(e){last=e;if(typeof e!=='string'||e.indexOf('Connection problem')!==0)throw e;nst('Retrying… ('+(i+2)+'/3)');await new Promise(r=>setTimeout(r,1200))}}
- throw last}
+const MQ_LIBS=['https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js','https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js','https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js'];
+const MQ_BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt','wss://test.mosquitto.org:8081/mqtt','wss://mqtt.eclipseprojects.io:443/mqtt'];
+function loadScript(u){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=u;s.onload=ok;s.onerror=()=>{s.remove();no()};document.head.appendChild(s)})}
+async function loadMqtt(){if(window.mqtt)return;for(const u of MQ_LIBS){try{await loadScript(u);if(window.mqtt)return}catch(e){}}throw 'Could not load the connection library. Check your internet and try again.'}
+/* Online play: messages are relayed through several public MQTT brokers at once (works on any network, no WebRTC/NAT issues). Duplicates are dropped. */
+async function mkPeerRoom(code,host){await loadMqtt();
+ return new Promise((ok,no)=>{const hs={},seen=new Set(),seenQ=[],clients=[];let done=false,left=false,up=0;
+  const me_id=Math.random().toString(36).slice(2,10)+Date.now().toString(36),topic='ballclub-snooker-v2/'+code;
+  const room={
+   emit:(k,d)=>{const i=me_id+'.'+(++room.n);const m=JSON.stringify({i,f:me_id,k,d});const q=(k==='aim')?0:1;
+    for(const c of clients){try{if(c.connected)c.publish(topic,m,{qos:q})}catch(e){}}return Promise.resolve()},
+   n:0,
+   on:(k,f)=>{hs[k]=f;return()=>{}},
+   leave:()=>{left=true;for(const c of clients){try{c.end(true)}catch(e){}}return Promise.resolve()}};
+  const tm=setTimeout(()=>{if(!done){done=true;room.leave();no('Could not reach any game server. Check your internet connection and try again.')}},20000);
+  const onMsg=(t,buf)=>{let m;try{m=JSON.parse(buf.toString())}catch(e){return}
+   if(!m||m.f===me_id||!m.i||seen.has(m.i))return;seen.add(m.i);seenQ.push(m.i);if(seenQ.length>400)seen.delete(seenQ.shift());
+   const f=hs[m.k];if(f)f({isMe:false,data:m.d})};
+  for(const url of MQ_BROKERS){let c;
+   try{c=mqtt.connect(url,{clientId:'bc_'+me_id+'_'+clients.length,clean:true,connectTimeout:8000,reconnectPeriod:2000,keepalive:30})}catch(e){continue}
+   clients.push(c);
+   c.on('connect',()=>{c.subscribe(topic,{qos:1},err=>{if(err)return;up++;if(!done&&!left){done=true;clearTimeout(tm);ok(room)}})});
+   c.on('message',onMsg);
+   c.on('error',()=>{});
+  }
+  if(!clients.length){clearTimeout(tm);no('Could not start the connection. Try again.')}
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!left)for(const c of clients){try{if(!c.connected&&!c.reconnecting)c.reconnect()}catch(e){}}})
+ })}
 async function netJoin(code,host){au();nst('Connecting…');let room=null;net.started=false;
  try{room=typeof claude!=='undefined'?await claude.use('room'):null}catch(e){}
  
@@ -212,7 +205,7 @@ async function netJoin(code,host){au();nst('Connecting…');let room=null;net.st
  rm.on('sync',m=>{if(!m.isMe&&m.data)recvSync(m.data)});
  rm.on('aim',m=>{if(!m.isMe&&m.data)recvAim(m.data)});
  if(host){net.code=code;$('cd').textContent=code.toUpperCase();$('lh').style.display='none';$('lw').style.display='flex';nst('')}
- else{nst('Joining '+code.toUpperCase()+'…');const j=setInterval(()=>{if(net.started||!net.room)return clearInterval(j);tx('join',{})},1500);tx('join',{});setTimeout(()=>{if(!net.started&&net.room)nst('No host found yet. Check the code, or ask your friend to create the room.')},9000)}}
+ else{nst('Joining '+code.toUpperCase()+'…');const j=setInterval(()=>{if(net.started||!net.room)return clearInterval(j);tx('join',{})},1500);tx('join',{});setTimeout(()=>{if(!net.started&&net.room)nst('No host found yet. Check the code, or ask your friend to create the room.')},12000)}}
 setInterval(()=>{if(mode==='net'&&net.lsyn&&st!=='roll'&&st!=='strike')tx('sync',net.lsyn)},2500);
 /* ---------- shooting ---------- */
 function strike(){st='strike';updHUD()}
