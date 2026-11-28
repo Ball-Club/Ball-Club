@@ -167,17 +167,40 @@ function recvStart(d){if(net.started)return;net.started=true;au();mode='net';pau
 function recvSync(d){if(mode!=='net'||d.n<=net.last)return;net.last=net.n=d.n;applySnap(d);potted=[];cueDown=false;firstHit=null;if(d.o){endGame();return}beginTurn()}
 function recvAim(d){if(mode!=='net'||mine()||(st!=='place'&&st!=='aim'))return;aim=d.a;pull=d.p;cue.x=d.x;cue.y=d.y;if(d.s==='aim'&&st==='place'){st='aim';updHUD()}}
 function loadPeer(){return new Promise((ok,no)=>{if(window.Peer)return ok();const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';s.onload=ok;s.onerror=()=>no('Could not load the connection library. Check your internet.');document.head.appendChild(s)})}
-async function mkPeerRoom(code,host){await loadPeer();
- return new Promise((ok,no)=>{const hs={};let conn=null,done=false;
-  const peer=host?new Peer('ballclubsnooker'+code):new Peer();
-  const fail=m=>{if(!done){done=true;try{peer.destroy()}catch(e){}no(m)}};
-  const tm=setTimeout(()=>fail('Could not reach the game server. Check your connection and try again.'),12000);
+const ICE={iceServers:[
+ {urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302','stun:global.stun.twilio.com:3478']},
+ {urls:['turn:eu-0.turn.peerjs.com:3478','turn:us-0.turn.peerjs.com:3478'],username:'peerjs',credential:'peerjsp'},
+ {urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turns:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}
+]};
+function mkPeerRoom1(code,host){
+ return new Promise((ok,no)=>{const hs={};let conn=null,done=false,tries=0,cur=0,tm;
+  const id='ballclubsnooker'+code;
+  const peer=host?new Peer(id,{config:ICE}):new Peer({config:ICE});
+  const fail=m=>{if(!done){done=true;clearTimeout(tm);try{peer.destroy()}catch(e){}no(m)}};
+  tm=setTimeout(()=>fail('Could not connect. Check both phones have internet and try again.'),30000);
   const room={emit:(k,d)=>{try{if(conn&&conn.open)conn.send({k,d})}catch(e){}return Promise.resolve()},on:(k,f)=>{hs[k]=f;return()=>{}},leave:()=>{try{peer.destroy()}catch(e){}return Promise.resolve()}};
   const attach=c=>{if(conn&&conn!==c)try{conn.close()}catch(e){}conn=c;c.on('data',m=>{const f=m&&hs[m.k];if(f)f({isMe:false,data:m.d})});c.on('close',()=>{if(conn===c){conn=null;if(net.room===room)nst('Your friend disconnected.')}})};
   const fin=()=>{if(!done){done=true;clearTimeout(tm);ok(room)}};
-  peer.on('error',e=>{const t=e&&e.type;fail(t==='unavailable-id'?'That code is busy. Try again.':t==='peer-unavailable'?'No room with that code. Check it and try again.':'Connection problem. Try again.')});
+  const retry=()=>{if(done)return;cur++;if(++tries>5)return fail('Could not reach your friend. Make sure they are on the "Waiting" screen, then try again.');setTimeout(dial,1500)};
+  const dial=()=>{if(done)return;const my=++cur;const c=peer.connect(id,{reliable:true});
+   const bad=()=>{if(my===cur){try{c.close()}catch(e){}retry()}};
+   const t=setTimeout(bad,7000);
+   c.on('open',()=>{clearTimeout(t);if(done)return;attach(c);c.send({k:'join',d:{}});fin()});
+   c.on('error',()=>{clearTimeout(t);bad()})};
+  const wake=()=>{try{if(peer.disconnected&&!peer.destroyed)peer.reconnect()}catch(e){}};
+  peer.on('disconnected',()=>setTimeout(wake,500));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()});
+  peer.on('error',e=>{const t=e&&e.type;
+   if(!host&&t==='peer-unavailable'&&!done)return retry();
+   if(done)return;
+   fail(t==='unavailable-id'?'That code is busy. Try again.':t==='peer-unavailable'?'No room with that code. Check it and try again.':'Connection problem ('+(t||'unknown')+'). Try again.')});
   if(host){peer.on('open',fin);peer.on('connection',c=>{c.on('open',()=>attach(c))})}
-  else peer.on('open',()=>{const c=peer.connect('ballclubsnooker'+code,{reliable:true});c.on('open',()=>{attach(c);c.send({k:'join',d:{}});fin()})})})}
+  else peer.on('open',dial)})}
+async function mkPeerRoom(code,host){await loadPeer();let last;
+ for(let i=0;i<3;i++){
+  try{return await mkPeerRoom1(code,host)}
+  catch(e){last=e;if(typeof e!=='string'||e.indexOf('Connection problem')!==0)throw e;nst('Retrying… ('+(i+2)+'/3)');await new Promise(r=>setTimeout(r,1200))}}
+ throw last}
 async function netJoin(code,host){au();nst('Connecting…');let room=null;net.started=false;
  try{room=typeof claude!=='undefined'?await claude.use('room'):null}catch(e){}
  
