@@ -44,7 +44,7 @@ button:active{background:rgba(255,255,255,.2)}button.on{background:var(--ac);col
 <button id="fine" aria-label="Fine aim">Fine</button>
 </div>
 <div id="ban"></div><div id="lob"><div class="glass card"><h2>Play online</h2><div id="lh"><p>Create a room and share the code, or type your friend's code to join instantly.</p><button id="oc">Create room</button><div class="or">or enter a code</div><input id="oi" maxlength="4" placeholder="CODE" autocapitalize="characters" autocomplete="off"></div><div id="lw" style="display:none"><p>Your room code</p><div id="cd">----</div><button id="sh">Share code</button><div class="wt"><i></i>Waiting for your friend…</div></div><small id="ost"></small><button id="lb">Back</button></div></div>
-<div id="menu"><div class="glass card"><h1>BallClub</h1><p id="mres">Championship snooker. Drag to aim, slide to shoot.</p><button id="rs" style="display:none">Resume frame</button><button id="b1">1 Player vs AI</button><div class="seg" id="df"><button data-d="0">Easy</button><button data-d="1" class="on">Medium</button><button data-d="2">Hard</button></div><button id="b2">2 Player pass &amp; play</button><button id="bo" style="display:none">Play online with a friend</button><button id="hw">How to play</button><div id="how"><p>Drag on the table to aim. Slide the bar right to pull the cue back, release to shoot, slide back to zero to cancel.</p><p>Spin dial: top follows through, bottom draws back, sides curve off the cushion. Fine slows the aim for precision.</p><p>Pot a red (1), then a colour (2-7), and repeat. When the reds are gone, pot yellow to black in order. Fouls give your opponent 4-7.</p></div><small id="mbest"></small></div></div>
+<div id="menu"><div class="glass card"><h1>BallClub</h1><p id="mres">Championship snooker. Drag to aim, slide to shoot.</p><button id="rs" style="display:none">Resume frame</button><button id="b1">1 Player vs AI</button><div class="seg" id="df"><button data-d="0">Easy</button><button data-d="1" class="on">Medium</button><button data-d="2">Hard</button></div><button id="b2">2 Player pass &amp; play</button><button id="bo">Play online with a friend</button><button id="hw">How to play</button><div id="how"><p>Drag on the table to aim. Slide the bar right to pull the cue back, release to shoot, slide back to zero to cancel.</p><p>Spin dial: top follows through, bottom draws back, sides curve off the cushion. Fine slows the aim for precision.</p><p>Pot a red (1), then a colour (2-7), and repeat. When the reds are gone, pot yellow to black in order. Fouls give your opponent 4-7.</p></div><small id="mbest"></small></div></div>
 <script>
 const $=i=>document.getElementById(i),cv=$('c'),cx=cv.getContext('2d');
 const M=38,PW=1200,PH=600,LW=PW+2*M,LH=PH+2*M,R=13;
@@ -166,10 +166,22 @@ function hostStart(){if(!net.started){net.started=true;$('lob').style.display='n
 function recvStart(d){if(net.started)return;net.started=true;au();mode='net';paused=false;setup();applySnap(d);net.n=net.last=d.n;$('lob').style.display='none';parts=[];texts=[];$('menu').style.display='none';beginTurn()}
 function recvSync(d){if(mode!=='net'||d.n<=net.last)return;net.last=net.n=d.n;applySnap(d);potted=[];cueDown=false;firstHit=null;if(d.o){endGame();return}beginTurn()}
 function recvAim(d){if(mode!=='net'||mine()||(st!=='place'&&st!=='aim'))return;aim=d.a;pull=d.p;cue.x=d.x;cue.y=d.y;if(d.s==='aim'&&st==='place'){st='aim';updHUD()}}
+function loadPeer(){return new Promise((ok,no)=>{if(window.Peer)return ok();const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';s.onload=ok;s.onerror=()=>no('Could not load the connection library. Check your internet.');document.head.appendChild(s)})}
+async function mkPeerRoom(code,host){await loadPeer();
+ return new Promise((ok,no)=>{const hs={};let conn=null,done=false;
+  const peer=host?new Peer('ballclubsnooker'+code):new Peer();
+  const fail=m=>{if(!done){done=true;try{peer.destroy()}catch(e){}no(m)}};
+  const tm=setTimeout(()=>fail('Could not reach the game server. Check your connection and try again.'),12000);
+  const room={emit:(k,d)=>{try{if(conn&&conn.open)conn.send({k,d})}catch(e){}return Promise.resolve()},on:(k,f)=>{hs[k]=f;return()=>{}},leave:()=>{try{peer.destroy()}catch(e){}return Promise.resolve()}};
+  const attach=c=>{if(conn&&conn!==c)try{conn.close()}catch(e){}conn=c;c.on('data',m=>{const f=m&&hs[m.k];if(f)f({isMe:false,data:m.d})});c.on('close',()=>{if(conn===c){conn=null;if(net.room===room)nst('Your friend disconnected.')}})};
+  const fin=()=>{if(!done){done=true;clearTimeout(tm);ok(room)}};
+  peer.on('error',e=>{const t=e&&e.type;fail(t==='unavailable-id'?'That code is busy. Try again.':t==='peer-unavailable'?'No room with that code. Check it and try again.':'Connection problem. Try again.')});
+  if(host){peer.on('open',fin);peer.on('connection',c=>{c.on('open',()=>attach(c))})}
+  else peer.on('open',()=>{const c=peer.connect('ballclubsnooker'+code,{reliable:true});c.on('open',()=>{attach(c);c.send({k:'join',d:{}});fin()})})})}
 async function netJoin(code,host){au();nst('Connecting…');let room=null;net.started=false;
  try{room=typeof claude!=='undefined'?await claude.use('room'):null}catch(e){}
- if(!room){nst('Online play is not available right now.');return}
- try{if(net.room)await net.room.leave();net.room=await room.join('bc-'+code)}catch(e){nst('Could not join the room. Try again.');return}
+ 
+ try{if(net.room)await net.room.leave();net.room=room?await room.join('bc-'+code):await mkPeerRoom(code,host)}catch(e){nst(typeof e==='string'?e:'Could not join the room. Try again.');return}
  net.host=host;me=host?0:1;const rm=net.room;
  rm.on('join',m=>{if(!m.isMe&&net.host)hostStart()});
  rm.on('start',m=>{if(!m.isMe&&!net.host)recvStart(m.data)});
