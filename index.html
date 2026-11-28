@@ -175,7 +175,7 @@ const ICE={iceServers:[
 function mkPeerRoom1(code,host){
  return new Promise((ok,no)=>{const hs={};let conn=null,done=false,tries=0,cur=0,tm;
   const id='ballclubsnooker'+code;
-  const peer=host?new Peer(id,{config:ICE}):new Peer({config:ICE});
+  const peer=host?new Peer(id,{config:ICE}):new Peer('bcj'+Math.random().toString(36).slice(2,10)+Date.now().toString(36),{config:ICE});
   const fail=m=>{if(!done){done=true;clearTimeout(tm);try{peer.destroy()}catch(e){}no(m)}};
   tm=setTimeout(()=>fail('Could not connect. Check both phones have internet and try again.'),30000);
   const room={emit:(k,d)=>{try{if(conn&&conn.open)conn.send({k,d})}catch(e){}return Promise.resolve()},on:(k,f)=>{hs[k]=f;return()=>{}},leave:()=>{try{peer.destroy()}catch(e){}return Promise.resolve()}};
