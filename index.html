@@ -27,7 +27,7 @@ button:active{background:rgba(255,255,255,.2)}button.on{background:var(--ac);col
 #menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,8,12,.6)}
 #menu .card{padding:28px 24px;width:min(340px,90vw);text-align:center;display:flex;flex-direction:column;gap:12px}
 #menu h1{margin:0;font-size:38px;letter-spacing:.02em}#menu p{margin:0 0 6px;opacity:.7;font-size:14px}#menu button{min-height:56px;font-size:17px}
-#top button{min-height:42px;min-width:44px;padding:0 10px}#menu .card{max-height:92vh;overflow:auto}.seg{display:flex;gap:6px}.seg button{flex:1;font-size:15px}#how{display:none;text-align:left;font-size:13.5px;line-height:1.5;opacity:.85}#how p{margin:0 0 6px}#mbest{opacity:.6}#onl{display:none;flex-direction:column;gap:8px}#oi{min-height:52px;border-radius:14px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:inherit;font:inherit;font-size:22px;text-align:center;letter-spacing:.3em;text-transform:lowercase}#ost{opacity:.8;font-size:13px;line-height:1.4}
+#top button{min-height:42px;min-width:44px;padding:0 10px}#menu .card{max-height:92vh;overflow:auto}.seg{display:flex;gap:6px}.seg button{flex:1;font-size:15px}#how{display:none;text-align:left;font-size:13.5px;line-height:1.5;opacity:.85}#how p{margin:0 0 6px}#mbest{opacity:.6}#onl{display:none;flex-direction:column;gap:8px}#oi{min-height:52px;border-radius:14px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:inherit;font:inherit;font-size:22px;text-align:center;letter-spacing:.3em;text-transform:lowercase}#ost{opacity:.8;font-size:13px;line-height:1.4;white-space:pre-line}
 #lob{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(5,8,12,.72);z-index:5}#lob .card{padding:26px 22px;width:min(340px,90vw);text-align:center;display:flex;flex-direction:column;gap:12px}#lob h2{margin:0;font-size:30px}#lob p{margin:0;opacity:.75;font-size:14px}#lob button{min-height:56px;font-size:17px}#lh,#lw{display:flex;flex-direction:column;gap:12px}.or{opacity:.5;font-size:13px}#oi{text-transform:uppercase;font-size:26px;min-height:60px}#cd{font-size:60px;font-weight:700;letter-spacing:.2em;padding-left:.2em;color:var(--ac)}.wt{display:flex;gap:8px;justify-content:center;align-items:center;font-size:14px;opacity:.85}.wt i{width:10px;height:10px;border-radius:50%;background:var(--ac);animation:pl 1s infinite}@keyframes pl{50%{opacity:.2}}
 @media (max-height:500px){#top{height:40px}#bot{height:62px}#spin{width:48px;height:48px}#mw{height:44px}.pl b{font-size:20px}}
 </style></head><body>
@@ -161,7 +161,10 @@ const tx=(k,d)=>{if(net.room)net.room.emit(k,d).catch(()=>{})};
 function snap(){return{b:balls.map(b=>[b.id,+b.x.toFixed(1),+b.y.toFixed(1),b.alive?1:0]),s:score,t:turn,k:brk,e:expect,q:seqI,h:inHand?1:0,o:st==='over'?1:0}}
 function applySnap(d){for(const r of d.b){const b=balls.find(x=>x.id===r[0]);if(b){b.x=r[1];b.y=r[2];b.alive=!!r[3];b.sink=-1;b.vx=b.vy=0}}score=d.s;turn=d.t;brk=d.k;expect=d.e;seqI=d.q;inHand=!!d.h}
 function pub(){if(mode!=='net')return;net.n++;net.last=net.n;const s=snap();s.n=net.n;net.lsyn=s;tx('sync',s)}
-function nst(t){$('ost').textContent=t}
+let lastNst='',netDiag=['','','',''];const BNAME=['hivemq','emqx','mosquitto','eclipse'];
+function renderNst(){const d=netDiag.filter(Boolean).join(' · ');$('ost').textContent=lastNst+(d&&!net.started?'\n['+d+']':'')+'\nv3'}
+function nst(t){lastNst=t;renderNst()}
+function diag(i,t){netDiag[i]=BNAME[i]+' '+t;renderNst()}
 function hostStart(){if(!net.started){net.started=true;$('lob').style.display='none';newGame('net')}net.n++;net.last=net.n;const s=snap();s.n=net.n;net.lsyn=s;tx('start',s)}
 function recvStart(d){if(net.started)return;net.started=true;au();mode='net';paused=false;setup();applySnap(d);net.n=net.last=d.n;$('lob').style.display='none';parts=[];texts=[];$('menu').style.display='none';beginTurn()}
 function recvSync(d){if(mode!=='net'||d.n<=net.last)return;net.last=net.n=d.n;applySnap(d);potted=[];cueDown=false;firstHit=null;if(d.o){endGame();return}beginTurn()}
@@ -184,13 +187,14 @@ async function mkPeerRoom(code,host){await loadMqtt();
   const onMsg=(t,buf)=>{let m;try{m=JSON.parse(buf.toString())}catch(e){return}
    if(!m||m.f===me_id||!m.i||seen.has(m.i))return;seen.add(m.i);seenQ.push(m.i);if(seenQ.length>400)seen.delete(seenQ.shift());
    const f=hs[m.k];if(f)f({isMe:false,data:m.d})};
-  for(const url of MQ_BROKERS){let c;
-   try{c=mqtt.connect(url,{clientId:'bc_'+me_id+'_'+clients.length,clean:true,connectTimeout:8000,reconnectPeriod:2000,keepalive:30})}catch(e){continue}
+  MQ_BROKERS.forEach((url,bi)=>{let c;diag(bi,'...');
+   try{c=mqtt.connect(url,{clientId:'bc_'+me_id+'_'+clients.length,clean:true,connectTimeout:8000,reconnectPeriod:2000,keepalive:30})}catch(e){diag(bi,'x');return}
    clients.push(c);
-   c.on('connect',()=>{c.subscribe(topic,{qos:1},err=>{if(err)return;up++;if(!done&&!left){done=true;clearTimeout(tm);ok(room)}})});
+   c.on('connect',()=>{diag(bi,'ok');c.subscribe(topic,{qos:1},err=>{if(err){diag(bi,'sub-fail');return}up++;if(!done&&!left){done=true;clearTimeout(tm);ok(room)}})});
    c.on('message',onMsg);
-   c.on('error',()=>{});
-  }
+   c.on('error',e=>diag(bi,'x '+((e&&e.message)||'err').slice(0,24)));
+   c.on('close',()=>{if(!c.connected&&!left)diag(bi,'x closed')});
+  });
   if(!clients.length){clearTimeout(tm);no('Could not start the connection. Try again.')}
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!left)for(const c of clients){try{if(!c.connected&&!c.reconnecting)c.reconnect()}catch(e){}}})
  })}
