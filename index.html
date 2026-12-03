@@ -258,11 +258,16 @@ function wall(b,nx,ny){const vn=b.vx*nx+b.vy*ny;if(vn>=0)return;
  b.vx+=jn*nx;b.vy+=jn*ny;b.wx+=jn*nx;b.wy+=jn*ny;
  if(pro()){const tx=-ny,ty=nx,ut=b.vx*tx+b.vy*ty-b.sz,jt=-Math.sign(ut)*Math.min(Math.abs(ut)/3.5,MUC*jn);b.vx+=jt*tx;b.vy+=jt*ty;b.wx+=jt*tx;b.wy+=jt*ty;b.sz-=2.5*jt}
  snd('rail',sp);flash.push({x:b.x-nx*R,y:b.y-ny*R,t:0,s:clamp(sp/12,.3,1)})}
-const inSpan=x=>(x>CG&&x<PW/2-MG)||(x>PW/2+MG&&x<PW-CG);
+const inSpan=x=>{const v=GEO.vj||0;return (x>CG&&x<PW/2-MG-v)||(x>PW/2+MG+v&&x<PW-CG)};
+/* V-shaped middle-pocket jaws: slanted wall from the nose knuckle back to the rail edge */
+function jaw(b,ax,ay,bx,by,nx0,ny0){if((b.x-ax)*nx0+(b.y-ay)*ny0<0)return;const abx=bx-ax,aby=by-ay,t=clamp(((b.x-ax)*abx+(b.y-ay)*aby)/(abx*abx+aby*aby),0,1),px=ax+abx*t,py=ay+aby*t,dx=b.x-px,dy=b.y-py,d=Math.hypot(dx,dy);if(d<R&&d>1e-6){const nx=dx/d,ny=dy/d;b.x=px+nx*R;b.y=py+ny*R;wall(b,nx,ny)}}
 function cush(b){
  const L=R+GEO.cd;
  if(b.y<L&&inSpan(b.x)){b.y=L;wall(b,0,1)}else if(b.y>PH-L&&inSpan(b.x)){b.y=PH-L;wall(b,0,-1)}
  if(b.x<L&&b.y>CG&&b.y<PH-CG){b.x=L;wall(b,1,0)}else if(b.x>PW-L&&b.y>CG&&b.y<PH-CG){b.x=PW-L;wall(b,-1,0)}
+ {const v=GEO.vj||0,c=GEO.cd;if(v){const hx=PW/2;
+  jaw(b,hx-MG-v,c,hx-MG,0,c,v);jaw(b,hx+MG+v,c,hx+MG,0,-c,v);
+  jaw(b,hx-MG-v,PH-c,hx-MG,PH,c,-v);jaw(b,hx+MG+v,PH-c,hx+MG,PH,-c,-v)}}
  for(const k of KN){const dx=b.x-k[0],dy=b.y-k[1],d=Math.hypot(dx,dy);if(d<R+2&&d>0){const nx=dx/d,ny=dy/d;b.x=k[0]+nx*(R+2);b.y=k[1]+ny*(R+2);wall(b,nx,ny)}}}
 function step(h){const f=clf();
  for(const b of balls){if(!b.alive||b.sink>=0)continue;
@@ -621,7 +626,7 @@ g=c.createRadialGradient(x,y,r-4,x,y,r+16);g.addColorStop(0,'rgba(0,0,0,.6)');g.
   c.strokeStyle='rgba(255,235,190,.16)';c.lineWidth=2;c.beginPath();c.arc(x,y,r-3,Math.PI*.15,Math.PI*.85);c.stroke()}
  return o}
 let shadowImg=null;
-function applyGeo(){const g=Object.assign({cr:24,mr:23,cg:42,mg:36,cd:14},mode!=='net'&&TABLES[ti].g||{});CG=g.cg;MG=g.mg;GEO=g;for(let i=0;i<4;i++)PK[i][2]=g.cr;PK[4][2]=PK[5][2]=g.mr;KN.length=0;const q=g.cd;KN.push([CG,q],[PW/2-MG,q],[PW/2+MG,q],[PW-CG,q],[CG,PH-q],[PW/2-MG,PH-q],[PW/2+MG,PH-q],[PW-CG,PH-q],[q,CG],[q,PH-CG],[PW-q,CG],[PW-q,PH-CG])}
+function applyGeo(){const g=Object.assign({cr:24,mr:23,cg:42,mg:36,cd:14},mode!=='net'&&TABLES[ti].g||{});CG=g.cg;MG=g.mg;GEO=g;for(let i=0;i<4;i++)PK[i][2]=g.cr;PK[4][2]=PK[5][2]=g.mr;KN.length=0;const q=g.cd;KN.push([CG,q],[PW/2-MG-(g.vj||0),q],[PW/2+MG+(g.vj||0),q],[PW-CG,q],[CG,PH-q],[PW/2-MG-(g.vj||0),PH-q],[PW/2+MG+(g.vj||0),PH-q],[PW-CG,PH-q],[q,CG],[q,PH-CG],[PW-q,CG],[PW-q,PH-CG])}
 function buildTable(k){applyGeo();off=renderTable(k);const P=70;shadowImg=document.createElement('canvas');shadowImg.width=Math.ceil((LW+2*P)*k);shadowImg.height=Math.ceil((LH+2*P)*k);const s=shadowImg.getContext('2d');s.scale(k,k);s.shadowColor='rgba(0,0,0,.7)';s.shadowBlur=34*k;s.shadowOffsetY=14*k;s.fillStyle='#000';s.beginPath();s.roundRect(P,P,LW,LH,32);s.fill()}
 /* ---------- layout & HUD ---------- */
 function resize(){dpr=clamp(devicePixelRatio||1,1,2.5);const cr=cv.getBoundingClientRect(),W=cr.width,H=cr.height;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
@@ -1003,7 +1008,7 @@ try{resize();updHUD();stUI()}catch(e){}
 /* BallClub table matched to the reference picture: shaded red rails, thick bevelled cushions with 45-degree jaws,
    big round corner pockets, soft shadow all round the cloth, silver studs. Paste as its own <script> before </body>. */
 (function(){
-Object.assign(TABLES[0],{n:'Classic Tournament',flat:1,w:['#a52718','#8f1f14','#8f1f14','#8f1f14','#a52718'],t:['#2a0d08','#1a0805','#2a0d08'],c0:'#00c853',c1:'#0a6e30',bs:'#0a6e30',cu:['#3d9a50','#46ad5c','#5cc868'],d:'none',lp:'#050505',vg:0,g:{cd:23,cg:60,mg:25,mr:20}});
+Object.assign(TABLES[0],{n:'Classic Tournament',flat:1,w:['#a52718','#8f1f14','#8f1f14','#8f1f14','#a52718'],t:['#2a0d08','#1a0805','#2a0d08'],c0:'#00c853',c1:'#0a6e30',bs:'#0a6e30',cu:['#3d9a50','#46ad5c','#5cc868'],d:'none',lp:'#050505',vg:0,g:{cd:23,cg:60,mg:25,mr:20,vj:23}});
 const RS=[[0,[88,14,12]],[.08,[122,30,22]],[.45,[148,52,38]],[.8,[140,46,34]],[1,[124,36,26]]];
 window.railCol=t=>{let i=0;while(i<RS.length-2&&t>RS[i+1][0])i++;const a=RS[i],b=RS[i+1],u=Math.min(1,Math.max(0,(t-a[0])/(b[0]-a[0])));return 'rgb('+[0,1,2].map(k=>(a[1][k]+(b[1][k]-a[1][k])*u)|0).join(',')+')'};
 window.railMat=function(x,z,w,d){try{const T=THREE,k=document.createElement('canvas');k.width=k.height=64;const g=k.getContext('2d'),horiz=w>d,first=horiz?z<0:x<0,gr=horiz?g.createLinearGradient(0,0,0,64):g.createLinearGradient(0,0,64,0),t0=(GEO.cd||14)/M;
@@ -1024,15 +1029,15 @@ window.drawFlat=function(c,TB){
  /* soft shadow all round the inside of the cushions (blur is in device pixels, so scale it by the canvas zoom) */
  {const K=(c.getTransform&&c.getTransform().a)||1;c.save();c.beginPath();c.rect(0,0,PW,PH);c.clip();c.shadowColor='rgba(0,40,14,.9)';c.shadowBlur=46*K;c.fillStyle='#1d5a30';
   for(let n=0;n<2;n++){c.beginPath();c.rect(-200,-200,PW+400,PH+400);c.rect(d+2,d+2,PW-2*d-4,PH-2*d-4);c.fill('evenodd')}c.restore()}
- const SL=PH-2*CG,LL=PW/2-MG-CG,CL=i=>TB.cu[i],XC=d,XM=6;
+ const SL=PH-2*CG,LL=PW/2-MG-CG,CL=i=>TB.cu[i],XC=d,VJ=GEO.vj||0,XM=VJ||6,L2=LL-VJ;/* middle pockets: V jaw, nose cut back by VJ, rail end unchanged */
  const strip=(L,e0,e1)=>{
   let s=c.createLinearGradient(0,0,0,d);s.addColorStop(0,CL(0));s.addColorStop(.6,CL(1));s.addColorStop(1,CL(2));
   c.fillStyle=s;c.beginPath();c.moveTo(-e0,0);c.lineTo(L+e1,0);c.lineTo(L,d);c.lineTo(0,d);c.closePath();c.fill();
   c.strokeStyle='rgba(120,235,130,.8)';c.lineWidth=1.4;c.beginPath();c.moveTo(1,d-.7);c.lineTo(L-1,d-.7);c.stroke();
   c.strokeStyle='rgba(0,40,10,.3)';c.lineWidth=1;c.beginPath();c.moveTo(-e0,.5);c.lineTo(L+e1,.5);c.stroke()};
  const side=(tf,L,e0,e1)=>{c.save();tf();strip(L,e0,e1);c.restore()};
- side(()=>c.translate(CG,0),LL,XC,XM);side(()=>c.translate(PW/2+MG,0),LL,XM,XC);
- side(()=>{c.translate(CG,PH);c.scale(1,-1)},LL,XC,XM);side(()=>{c.translate(PW/2+MG,PH);c.scale(1,-1)},LL,XM,XC);
+ side(()=>c.translate(CG,0),L2,XC,XM);side(()=>c.translate(PW/2+MG+VJ,0),L2,XM,XC);
+ side(()=>{c.translate(CG,PH);c.scale(1,-1)},L2,XC,XM);side(()=>{c.translate(PW/2+MG+VJ,PH);c.scale(1,-1)},L2,XM,XC);
  side(()=>{c.translate(0,CG+SL);c.rotate(-Math.PI/2)},SL,XC,XC);side(()=>{c.translate(PW,CG);c.rotate(Math.PI/2)},SL,XC,XC);
  for(const p of PK){const corner=p[0]%PW===0&&(p[1]<=0||p[1]>=PH)&&p[1]%PH!==-3&&Math.abs(p[0]-PW/2)>5;
   const sx=p[0]<PW/2?-1:p[0]>PW/2?1:0,sy=p[1]<PH/2?-1:1;
