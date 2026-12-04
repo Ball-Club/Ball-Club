@@ -1086,4 +1086,141 @@ window.drawFlat=function(c,TB){
 };
 })();
 </script>
+<script>
+/* BallClub AI v2: simulation-based planner. It tries real shots on the game's own physics, then picks
+   the best pot, position play, safety or snooker escape. Paste as its own <script> right before </body>, after all other scripts. */
+(function(){
+const LVL=[{K:1,W:0,SW:0,dl:700,saf:0,nz:.03,sp:[0]},{K:3,W:.7,SW:.7,dl:1600,saf:1,nz:.009,sp:[0,.5,-.5]},{K:5,W:1,SW:1,dl:2800,saf:1,nz:.0025,sp:[0,.6,-.6]}];
+const H=.15,MISS=-18,pOf=v=>clamp(Math.pow(Math.max(0,v-1.5)/31,1/1.2),.06,1);
+const maxP=()=>{const b=document.getElementById('rest');return b&&b.classList.contains('on')?.55:1};
+const okS=o=>o.pts>0&&!o.foul;
+/* geometric pot candidates: ghost-ball aim, pocket entry angle, clear paths, quality 0-100 */
+function gen(x,y,T,lv,os){const out=[],mn=[.5,.3,.22][lv],F={x,y};
+ for(const t of T)for(const p of PK){
+  const mid=p[0]===PW/2,sx=p[0]<PW/2?1:-1,sy=p[1]<PH/2?1:-1,qx=mid?1:sy*.7071,qy=mid?0:-sx*.7071;
+  for(const o of os){
+   const ax=p[0]+qx*o,ay=p[1]+qy*o,dx=ax-t.x,dy=ay-t.y,d=Math.hypot(dx,dy);if(d<1)continue;
+   const nx=dx/d,ny=dy/d,ent=mid?-sy*ny:(-sx*nx-sy*ny)*.7071;if(ent<(mid?.72:.6))continue;
+   const gx=t.x-nx*2*R,gy=t.y-ny*2*R,lo=R+GEO.cd;if(gx<lo||gx>PW-lo||gy<lo||gy>PH-lo)continue;
+   const cd=Math.hypot(gx-x,gy-y);if(cd<2)continue;
+   const ca=((gx-x)*nx+(gy-y)*ny)/cd;if(ca<mn)continue;
+   if(!clearPath(F,gx,gy,[t,cue])||!clearPath(t,ax,ay,[cue]))continue;
+   out.push({t,p,a:Math.atan2(gy-y,gx-x),cd,d,ca,q:clamp(100-Math.acos(Math.min(1,ca))*63-(cd+d)*.045-(1-ent)*25,1,100)})}}
+ return out}
+const bestQ=(x,y,T,lv)=>gen(x,y,T,lv,[0]).reduce((m,c)=>Math.max(m,c.q),0);
+/* what a finished shot means: rules result + quality of the next visit (mine after a pot, the opponent's otherwise) */
+function outcome(){
+ const P=potted.filter(b=>b!==cue),fb=firstHit,ph=expect,q0=seqI,f0=freeB,on=SEQ[seqI]?SP[SEQ[seqI]][2]:7,fball=freeB&&fb&&!onBall(fb)?fb:null;
+ let foul=cueDown||!fb||!(onBall(fb)||fball),pts=0;
+ if(ph==='red')P.forEach(b=>{if(b.t==='red'||b===fball)pts++;else foul=true});
+ else if(ph==='color'){if(P.length>1||(P[0]&&P[0]!==fb)||(P[0]&&P[0].t==='red'))foul=true;else if(P[0])pts=P[0].v}
+ else{P.forEach(b=>{if(b.id!==SEQ[seqI]&&b!==fball)foul=true});if(P.length)pts=on}
+ let fv=Math.max(4,ph==='seq'?on:1);if(fb&&fb!==fball)fv=Math.max(fv,fb.v);P.forEach(b=>{if(b!==fball)fv=Math.max(fv,b.v)});
+ const o={pts,foul,fv,oq:0,lq:0,sn:false,fin:false};if(cueDown)return o;
+ let ne=ph,ns=seqI,mineT=false;
+ if(!foul&&pts>0){mineT=true;if(ph==='red')ne='color';else if(ph==='color'){ne=redsLeft()>0?'red':'seq';ns=0;P.forEach(b=>{if(b.t!=='red'){const s=SP[b.id];b.x=s[0];b.y=s[1];b.alive=true}})}else{ns=seqI+1;if(ns>5){o.fin=true;return o}}}
+ else if(foul||ph==='color')ne=redsLeft()>0?'red':'seq';
+ expect=ne;seqI=Math.min(ns,5);freeB=false;
+ const T=balls.filter(b=>b!==cue&&b.alive&&onBall(b)),q=bestQ(cue.x,cue.y,T,diff);o.sn=T.length>0&&snookeredAt(cue.x,cue.y);
+ if(mineT)o.lq=q;else o.oq=q;expect=ph;seqI=q0;freeB=f0;return o}
+/* run one shot on the real physics (muted, state fully restored) */
+function sim(a,p,spx,spy){
+ const sv=balls.map(b=>[b.x,b.y,b.vx,b.vy,b.wx,b.wy,b.sz,b.alive,b.sink,b.sx,b.sy,b.px,b.py]),m0=mut,h0=S.hap,k0=S.shake,fl=flash.length,pt0=potted,fh0=firstHit,cd0=cueDown,sk0=shk,e0=expect,s0=seqI,b0=freeB;let r;
+ try{mut=true;S.hap=0;S.shake=0;potted=[];firstHit=null;cueDown=false;
+  const v0=1.5+Math.pow(p,1.2)*31,ae=a-(pro()?.022*spx:0),ex=Math.cos(ae),ey=Math.sin(ae),ts=(spy<0?1.9:1.5)*spy;
+  cue.vx=ex*v0;cue.vy=ey*v0;cue.wx=ex*v0*ts;cue.wy=ey*v0*ts;cue.sz=-1.25*spx*v0;
+  for(let i=0;i<4000;i++){step(H);for(const b of potted)if(b.sink>=0){b.sink=-1;b.alive=false}
+   if(i%6===5){let m=0;for(const b of balls)if(b.alive)m=Math.max(m,Math.abs(b.vx)+Math.abs(b.vy),Math.abs(b.wx)+Math.abs(b.wy));if(m<.6)break}}
+  r=outcome()}
+ finally{balls.forEach((b,i)=>{const s=sv[i];b.x=s[0];b.y=s[1];b.vx=s[2];b.vy=s[3];b.wx=s[4];b.wy=s[5];b.sz=s[6];b.alive=s[7];b.sink=s[8];b.sx=s[9];b.sy=s[10];b.px=s[11];b.py=s[12]});
+  mut=m0;S.hap=h0;S.shake=k0;flash.length=fl;potted=pt0;firstHit=fh0;cueDown=cd0;shk=sk0;expect=e0;seqI=s0;freeB=b0}
+ return r}
+function val(o,L){
+ if(o.foul)return -o.fv*3.2-8-o.oq*.15*L.SW;
+ if(o.pts>0)return o.pts*3+L.W*o.lq*.22-(o.sn?12*L.W:0)+(o.fin?30:0);
+ return -o.oq*.4*L.SW+(o.sn?8*L.SW:0)}
+/* the planner: pots first, then spin/power variants, a robustness test, then safeties or snooker escapes if nothing good */
+async function think(g,L){
+ let t0=performance.now(),ly=t0;const all=[];
+ const stop=async()=>{if(performance.now()-ly>12){await new Promise(r=>setTimeout(r,0));ly=performance.now()}return g!==gid||performance.now()-t0>L.dl};
+ const T=balls.filter(b=>b!==cue&&b.alive&&b.sink<0&&legalT(b)),mp=maxP();
+ const add=(a,p,sx,sy)=>{p=Math.min(p,mp);const o=sim(a,p,sx,sy),pot=okS(o),e={a,p,sx,sy,o,pot,s:pot?.7*val(o,L)+.3*MISS:val(o,L)};all.push(e);return e};
+ const top=()=>all.reduce((m,e)=>Math.max(m,e.s),-1e9);
+ const cs=gen(cue.x,cue.y,T,diff,[0,-7,7]).sort((u,v)=>v.q-u.q).slice(0,14+L.K*3),seen=new Set(),good=[];
+ for(const c of cs){const k=c.t.id+c.p[0]+c.p[1];if(seen.has(k))continue;if(await stop())break;
+  const v=Math.sqrt(.032*clf()*(c.cd+c.d/(c.ca*c.ca))*1.12)+1.3,e=add(c.a,pOf(v*1.35),0,0);e.v=v;if(e.pot){seen.add(k);good.push(e)}}
+ good.sort((u,v)=>v.s-u.s);
+ for(const b of good.slice(0,L.K))for(const m of[1,1.9,1.35])for(const sy of L.sp){if(m===1.35&&!sy)continue;if(await stop())break;add(b.a,pOf(b.v*m),0,sy)}
+ if(L.saf)for(const e of all.filter(x=>x.pot).sort((u,v)=>v.s-u.s).slice(0,3)){if(await stop())break;let k=0;
+  for(const d of[.009,-.009])if(okS(sim(e.a+d,e.p,e.sx,e.sy)))k++;e.s=(.45+.25*k)*val(e.o,L)+(.55-.25*k)*MISS}
+ if(g===gid&&top()<10&&(L.saf||!all.some(e=>!e.o.foul))){
+  t0=performance.now();ly=t0;const sn=snookeredAt(cue.x,cue.y),an=[];
+  if(!sn)for(const t of T){const a0=Math.atan2(t.y-cue.y,t.x-cue.x),w=Math.asin(Math.min(.99,2*R/Math.hypot(t.x-cue.x,t.y-cue.y)));for(const f of[0,.45,-.45,.8,-.8])an.push(a0+f*w)}
+  if(sn||an.length<4)for(let i=0;i<60;i++)an.push(i*Math.PI/30+Math.random()*.05);
+  an.sort(()=>Math.random()-.5);
+  for(const a of an)for(const p of sn?[.25,.42]:[.1,.16,.28]){if(await stop())break;add(a,p,0,0)}}
+ return all.reduce((m,e)=>!m||e.s>m.s?e:m,null)}
+aiPlay=function(g){if(g!==gid||!(mode==='ai'&&turn===1)||(st!=='aim'&&st!=='place'))return;if(paused)return setTimeout(()=>aiPlay(g),300);
+ const L=LVL[diff];
+ if(st==='place'){const T0=balls.filter(b=>b!==cue&&b.alive&&b.sink<0&&legalT(b));let bp=null,bq=-1;
+  for(let k=0;k<(diff?70:1);k++){const an=Math.PI/2+Math.random()*Math.PI,r=Math.sqrt(Math.random())*92,x=250+Math.cos(an)*r,y=300+Math.sin(an)*r;
+   if(!freeAt(x,y,cue))continue;const q=(diff?bestQ(x,y,T0,diff):0)+Math.random()*3;if(q>bq){bq=q;bp=[x,y]}}
+  if(bp){cue.x=bp[0];cue.y=bp[1]}st='aim'}
+ think(g,L).then(b=>{if(g!==gid||!(mode==='ai'&&turn===1)||st!=='aim')return;
+  if(!b){let n=null,nd=1e9;for(const t of balls)if(t!==cue&&t.alive&&t.sink<0&&legalT(t)){const d=Math.hypot(t.x-cue.x,t.y-cue.y);if(d<nd){nd=d;n=t}}
+   b={a:n?Math.atan2(n.y-cue.y,n.x-cue.x):Math.random()*6.28,p:.3,sx:0,sy:0}}
+  aim=b.a+(Math.random()+Math.random()-1)*L.nz;power=diff?b.p:clamp(b.p*(1+(Math.random()-.5)*.25),.06,1);spin={x:b.sx,y:b.sy};spinUI();updHUD();
+  const go=()=>{if(g!==gid)return;if(paused)return setTimeout(go,300);if(st==='aim'){pull=power;pUI();strike()}};setTimeout(go,700)}).catch(()=>{})};
+})();
+</script>
+<script>
+/* BallClub guide v2: the aim guide now runs your exact shot (aim, power, spin) on the game's own physics, so the pot ring, cue-ball path and fouls match what really happens. */
+(function(){
+const G={key:'',t:0,res:null},old=aimInfo;
+const capP=()=>{const b=document.getElementById('rest');return b&&b.classList.contains('on')?.55:1};
+const tk=(b,cap)=>({b,cap:cap||1400,x0:b.x,y0:b.y,x1:b.x,y1:b.y,dx:0,dy:0,len:0,n:0,end:false,pot:false,bent:false});
+function trk(t){if(t.end)return;const b=t.b;if(!b.alive){t.end=t.pot=true;return}
+ const s=Math.hypot(b.vx,b.vy);if(s<.35){t.end=true;return}
+ if(!t.n){t.dx=b.vx/s;t.dy=b.vy/s}else if((b.vx*t.dx+b.vy*t.dy)/s<.94){t.end=t.bent=true;return}
+ t.n++;t.len+=Math.hypot(b.x-t.x1,b.y-t.y1);t.x1=b.x;t.y1=b.y;if(t.len>=t.cap)t.end=true}
+function runGuide(){
+ const net=mode==='net',p=Math.min(power>.04?power:.5,capP()),a=net?+aim.toFixed(6):aim,
+ sv=balls.map(b=>[b.x,b.y,b.vx,b.vy,b.wx,b.wy,b.sz,b.alive,b.sink,b.sx,b.sy,b.px,b.py]),
+ m0=mut,h0=S.hap,k0=S.shake,fl=flash.length,pt0=potted,fh0=firstHit,cd0=cueDown,sk0=shk,pks=new Map(),
+ res={gx:cue.x,gy:cue.y,foul:false,scratch:false,spk:null,ob:null,cb:null,bn:null};
+ try{
+  mut=true;S.hap=0;S.shake=0;potted=[];firstHit=null;cueDown=false;
+  if(net)for(const b of balls){b.x=+b.x.toFixed(4);b.y=+b.y.toFixed(4)}
+  const v0=1.5+Math.pow(p,1.2)*31,ae=a-(pro()?.022*spin.x:0),ex=Math.cos(ae),ey=Math.sin(ae),ts=(spin.y<0?1.9:1.5)*spin.y;
+  cue.vx=ex*v0;cue.vy=ey*v0;cue.wx=ex*v0*ts;cue.wy=ey*v0*ts;cue.sz=-1.25*spin.x*v0;
+  const cl=[tk(cue)];let ob=null,ot=null,ct=null,cb=null,qx,qy,qvx,qvy;
+  for(let i=0;i<1500;i++){
+   qx=cue.x;qy=cue.y;qvx=cue.vx;qvy=cue.vy;step(.1);
+   for(const b of potted)if(b.sink>=0){pks.set(b,PK.find(q=>q[0]===b.px&&q[1]===b.py));b.sink=-1;b.alive=false}
+   if(!ct){
+    if(firstHit){ob=firstHit;const s=sv[balls.indexOf(ob)],fx=qx-s[0],fy=qy-s[1],A=qvx*qvx+qvy*qvy,B=fx*qvx+fy*qvy,D=B*B-A*(fx*fx+fy*fy-4*R*R),t=A>0&&D>=0?clamp((-B-Math.sqrt(D))/A,0,.1):.1;
+     ct={x:qx+qvx*t,y:qy+qvy*t};const l=cl[cl.length-1];l.x1=ct.x;l.y1=ct.y;l.end=true;
+     ot=tk(ob,900);ot.x0=ot.x1=s[0];ot.y0=ot.y1=s[1];cb=tk(cue,350);cb.x0=cb.x1=ct.x;cb.y0=cb.y1=ct.y}
+    else{const l=cl[cl.length-1];trk(l);if(l.bent&&cl.length<2)cl.push(tk(cue,260))}}
+   if(ct){trk(ot);trk(cb)}
+   if(i%5===4){let m=0;for(const b of balls)if(b.alive)m=Math.max(m,Math.abs(b.vx)+Math.abs(b.vy),Math.abs(b.wx)+Math.abs(b.wy));if(m<.6)break}}
+  res.gx=cl[0].x1;res.gy=cl[0].y1;
+  if(cl.length>1&&cl[1].len>1)res.bn={x0:cl[1].x0,y0:cl[1].y0,x1:cl[1].x1,y1:cl[1].y1};
+  if(ob){res.foul=!legalT(ob);const pk=pks.get(ob)||null;
+   res.ob={x0:ot.x0,y0:ot.y0,x1:ot.pot&&pk?pk[0]:ot.x1,y1:ot.pot&&pk?pk[1]:ot.y1,pot:!!pk,pk};
+   if(cb.len>1||pks.has(cue))res.cb={x0:ct.x,y0:ct.y,x1:cb.pot&&pks.get(cue)?pks.get(cue)[0]:cb.x1,y1:cb.pot&&pks.get(cue)?pks.get(cue)[1]:cb.y1}}
+  if(pks.has(cue)){res.scratch=true;res.spk=pks.get(cue)}
+ }finally{
+  balls.forEach((b,i)=>{const s=sv[i];b.x=s[0];b.y=s[1];b.vx=s[2];b.vy=s[3];b.wx=s[4];b.wy=s[5];b.sz=s[6];b.alive=s[7];b.sink=s[8];b.sx=s[9];b.sy=s[10];b.px=s[11];b.py=s[12]});
+  mut=m0;S.hap=h0;S.shake=k0;flash.length=fl;potted=pt0;firstHit=fh0;cueDown=cd0;shk=sk0}
+ return res}
+aimInfo=function(){try{
+ let h=0;for(const b of balls)h=(h*31+Math.round(b.x*64)+Math.round(b.y*64)*7+(b.alive?1:0))%1e9;
+ const key=[h,aim,power,spin.x,spin.y,freeB,expect,seqI,mode].join(),n=performance.now();
+ if(key!==G.key&&(!G.res||n-G.t>=30)){G.res=runGuide();G.key=key;G.t=n}
+ return G.res}catch(e){return old()}};
+/* no guide on the computer's turn (it used to flash the AI's old aim while it was thinking) */
+gMode=function(){return(mode==='ai'&&(diff===2||turn===1))?'off':S.guide};
+})();
+</script>
 </body></html>
